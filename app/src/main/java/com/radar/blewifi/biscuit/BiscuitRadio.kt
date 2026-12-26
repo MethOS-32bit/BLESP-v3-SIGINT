@@ -35,7 +35,7 @@ import java.util.UUID
  */
 @SuppressLint("MissingPermission")
 class BiscuitRadio(private val context: Context) {
-    private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+    private val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val thread = HandlerThread("blesp-biscuit").apply { start() }
     private val handler = Handler(thread.looper)
 
@@ -123,7 +123,7 @@ class BiscuitRadio(private val context: Context) {
 
     fun stopFinding() = post { stopFind() }
 
-    fun bluetoothOn(): Boolean = runCatching { manager.adapter?.isEnabled }.getOrNull() == true
+    fun bluetoothOn(): Boolean = runCatching { manager?.adapter?.isEnabled }.getOrNull() == true
 
     /** Releases the handler thread. Call when the owner is done for good. */
     fun release() = post {
@@ -198,7 +198,7 @@ class BiscuitRadio(private val context: Context) {
     }
 
     private fun scanner(): BluetoothLeScanner? = runCatching {
-        manager.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
+        manager?.adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
     }.getOrNull()
 
     private fun filters() = listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build())

@@ -128,6 +128,10 @@ class ScannerManager(private val context: Context) {
     // replaced by what a Biscuit (Ultra/Pro/Crumb/DIY) hears over Bluetooth.
     private var biscuitRadio: BiscuitRadio? = null
     private var wifiReceiverRegistered = false
+    /** The source the current scan was started with, to detect a settings change. */
+    private var startedBiscuit = false
+    /** True when scanning is live but the chosen source no longer matches it. */
+    fun scanSourceChanged(): Boolean = scanning && (isBiscuitMode != startedBiscuit)
     @Volatile var biscuitState: BiscuitState = BiscuitState()
         private set
     var isMapActive = false
@@ -877,7 +881,8 @@ class ScannerManager(private val context: Context) {
             ioExecutor = Executors.newFixedThreadPool(4)
         }
         
-        if (biscuitEnabled() && biscuitAddress() != null) {
+        startedBiscuit = biscuitEnabled() && biscuitAddress() != null
+        if (startedBiscuit) {
             // Replace mode: the Biscuit's radios stand in for the phone's own.
             startBiscuit()
         } else {
@@ -1263,13 +1268,18 @@ class ScannerManager(private val context: Context) {
     val isBiscuitMode: Boolean get() = biscuitEnabled() && biscuitAddress() != null
 
     private fun startBiscuit() {
-        val address = biscuitAddress() ?: return
-        val radio = biscuitRadio ?: BiscuitRadio(context).also { biscuitRadio = it }
-        radio.onState = { state ->
-            biscuitState = state
-            notifyBiscuitState(state)
+        try {
+            val address = biscuitAddress() ?: return
+            val radio = biscuitRadio ?: BiscuitRadio(context).also { biscuitRadio = it }
+            radio.onState = { state ->
+                biscuitState = state
+                notifyBiscuitState(state)
+            }
+            radio.start(address, biscuitListen()) { record -> processBiscuitRecord(record) }
+        } catch (e: Exception) {
+            android.util.Log.e("ScannerManager", "startBiscuit failed", e)
+            notifyError("Biscuit start failed: ${e.message}")
         }
-        radio.start(address, biscuitListen()) { record -> processBiscuitRecord(record) }
     }
 
     private fun stopBiscuit() {
@@ -1282,10 +1292,15 @@ class ScannerManager(private val context: Context) {
      * to the Biscuit toggle, address, or listen choice takes effect at once.
      */
     fun applyScanSource() {
-        if (!scanning) return
-        val background = isBackgroundMode
-        stopScanning()
-        startScanning(background)
+        try {
+            if (!scanning) return
+            val background = isBackgroundMode
+            stopScanning()
+            startScanning(background)
+        } catch (e: Exception) {
+            android.util.Log.e("ScannerManager", "applyScanSource failed", e)
+            notifyError("Scan source change failed: ${e.message}")
+        }
     }
 
     private fun processBiscuitRecord(record: BiscuitRecord) {

@@ -80,9 +80,39 @@ class RadarApplication : Application() {
         }
     }
 
+    /**
+     * Writes any uncaught exception's stack trace to
+     * /Download/BLESP/blesp-crash.txt before the app dies, then lets the
+     * system handle it as usual. Lets a tester retrieve a real crash report.
+     */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val dir = java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(
+                        android.os.Environment.DIRECTORY_DOWNLOADS
+                    ),
+                    "BLESP"
+                )
+                dir.mkdirs()
+                val sw = java.io.StringWriter()
+                throwable.printStackTrace(java.io.PrintWriter(sw))
+                java.io.File(dir, "blesp-crash.txt").appendText(
+                    "=== ${java.util.Date()} thread=${thread.name} ===\n$sw\n\n"
+                )
+            } catch (_: Throwable) {
+                // Never let the crash logger itself get in the way.
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        
+
+        installCrashLogger()
+
         scanner = ScannerManager(this)
         
         val prefs = getSharedPreferences("pager_prefs", MODE_PRIVATE)

@@ -36,8 +36,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import com.radar.blewifi.biscuit.BiscuitFound
 import com.radar.blewifi.biscuit.BiscuitListen
@@ -552,7 +558,41 @@ fun BiscuitSection() {
     }
 
     fun applySource() {
-        (context.applicationContext as? RadarApplication)?.scanner?.applyScanSource()
+        runCatching {
+            (context.applicationContext as? RadarApplication)?.scanner?.applyScanSource()
+        }
+    }
+
+    // Biscuit scanning needs Bluetooth permissions at runtime (Android 12+).
+    val btPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+    val pendingAction = remember { mutableStateOf<(() -> Unit)?>(null) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val action = pendingAction.value
+        pendingAction.value = null
+        if (result.values.all { it }) {
+            action?.invoke()
+        } else {
+            Toast.makeText(context, "BLUETOOTH PERMISSION NEEDED FOR THE BISCUIT", Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun withBtPermission(action: () -> Unit) {
+        val missing = btPermissions.any {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing) {
+            pendingAction.value = action
+            permLauncher.launch(btPermissions)
+        } else {
+            action()
+        }
     }
 
     SettingsToggle(
@@ -560,9 +600,11 @@ fun BiscuitSection() {
         description = "REPLACE THE PHONE'S OWN WIFI/BT SCANS WITH A BISCUIT WARDRIVER OVER BLUETOOTH.",
         checked = enabled,
         onCheckedChange = { on ->
-            enabled = on
-            prefs.edit().putBoolean("biscuit_enabled", on).apply()
-            applySource()
+            runCatching {
+                enabled = on
+                prefs.edit().putBoolean("biscuit_enabled", on).apply()
+                if (on) withBtPermission { applySource() } else applySource()
+            }
         }
     )
 
@@ -576,9 +618,11 @@ fun BiscuitSection() {
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                 .clickable {
-                    found = emptyList()
-                    finder.find()
-                    showFind = true
+                    runCatching {
+                        found = emptyList()
+                        showFind = true
+                        withBtPermission { finder.find() }
+                    }
                 }
                 .padding(16.dp),
             contentAlignment = Alignment.CenterStart
@@ -656,11 +700,13 @@ fun BiscuitSection() {
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
-                                    address = b.address
-                                    prefs.edit().putString("biscuit_address", b.address).apply()
-                                    finder.stopFinding()
-                                    showFind = false
-                                    applySource()
+                                    runCatching {
+                                        address = b.address
+                                        prefs.edit().putString("biscuit_address", b.address).apply()
+                                        finder.stopFinding()
+                                        showFind = false
+                                        applySource()
+                                    }
                                 }
                                 .padding(vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -683,8 +729,10 @@ fun BiscuitSection() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    found = emptyList()
-                    finder.find()
+                    runCatching {
+                        found = emptyList()
+                        withBtPermission { finder.find() }
+                    }
                 }) {
                     Text(
                         text = "RESCAN",

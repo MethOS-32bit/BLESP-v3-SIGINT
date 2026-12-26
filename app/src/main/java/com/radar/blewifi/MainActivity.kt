@@ -2723,6 +2723,14 @@ class MainActivity : AppCompatActivity(), ScannerManager.ScanListener {
         } else {
             stopPagerBreathing()
         }
+
+        // If the Biscuit wardriver setting changed (e.g. in Settings), switch the
+        // live scan source over to match it.
+        try {
+            if (scanner.scanSourceChanged()) scanner.applyScanSource()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     private fun setupPagerNotificationReceiver() {

@@ -63,6 +63,11 @@ class CalculatorActivity : AppCompatActivity() {
             pendingUsbIntent = intent
         }
 
+        // Lock removed: no calculator disguise / PIN. Go straight into the app.
+        // USB-attach routing (drone / PBJ) is preserved by proceedAfterPin().
+        proceedAfterPin()
+        return
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
