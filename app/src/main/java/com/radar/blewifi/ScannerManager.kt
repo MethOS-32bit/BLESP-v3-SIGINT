@@ -14,6 +14,11 @@ import android.telephony.*
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.radar.blewifi.biscuit.BiscuitFlock
+import com.radar.blewifi.biscuit.BiscuitListen
+import com.radar.blewifi.biscuit.BiscuitRadio
+import com.radar.blewifi.biscuit.BiscuitRecord
+import com.radar.blewifi.biscuit.BiscuitState
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import okhttp3.*
@@ -35,6 +40,8 @@ class ScannerManager(private val context: Context) {
         fun onMovementDetected(device: ScanDevice)
         fun onLocationUpdated(lat: Double, lon: Double)
         fun onError(msg: String)
+        /** The Biscuit wardriver link changed state. No-op for listeners that ignore it. */
+        fun onBiscuitStateChanged(state: BiscuitState) {}
     }
 
     private val listeners = mutableListOf<ScanListener>()
@@ -89,6 +96,12 @@ class ScannerManager(private val context: Context) {
         }
     }
 
+    private fun notifyBiscuitState(state: BiscuitState) {
+        handler.post {
+            listeners.forEach { it.onBiscuitStateChanged(state) }
+        }
+    }
+
     private val alarmIds = mutableSetOf<String>()
 
     fun setAlarm(deviceId: String, enabled: Boolean) {
@@ -110,6 +123,13 @@ class ScannerManager(private val context: Context) {
     private var scanning = false
     val isScanning: Boolean get() = scanning
     private var isBackgroundMode = false
+
+    // Biscuit wardriver: when enabled, the phone's own BLE/Wi-Fi scans are
+    // replaced by what a Biscuit (Ultra/Pro/Crumb/DIY) hears over Bluetooth.
+    private var biscuitRadio: BiscuitRadio? = null
+    private var wifiReceiverRegistered = false
+    @Volatile var biscuitState: BiscuitState = BiscuitState()
+        private set
     var isMapActive = false
     var lastLocation: Location? = null
     private val okHttpClient = OkHttpClient()
@@ -857,8 +877,13 @@ class ScannerManager(private val context: Context) {
             ioExecutor = Executors.newFixedThreadPool(4)
         }
         
-        startBleScanning()
-        startWifiScanning()
+        if (biscuitEnabled() && biscuitAddress() != null) {
+            // Replace mode: the Biscuit's radios stand in for the phone's own.
+            startBiscuit()
+        } else {
+            startBleScanning()
+            startWifiScanning()
+        }
         startCellScanning()
         startAircraftScanning()
         startLocationUpdates()
@@ -1214,11 +1239,112 @@ class ScannerManager(private val context: Context) {
 
     fun stopScanning() {
         scanning = false
+        stopBiscuit()
         stopBleScanning()
-        context.unregisterReceiver(wifiReceiver)
+        if (wifiReceiverRegistered) {
+            try { context.unregisterReceiver(wifiReceiver) } catch (e: IllegalArgumentException) { /* not registered */ }
+            wifiReceiverRegistered = false
+        }
         locationManager?.removeUpdates(locationListener)
         ioExecutor?.shutdown()
         notifyScanStatusChanged(false)
+    }
+
+    // --- Biscuit wardriver -------------------------------------------------
+
+    private fun biscuitPrefs() = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private fun biscuitEnabled(): Boolean = biscuitPrefs().getBoolean("biscuit_enabled", false)
+    private fun biscuitAddress(): String? =
+        biscuitPrefs().getString("biscuit_address", null)?.takeIf { it.isNotBlank() }
+    private fun biscuitListen(): BiscuitListen =
+        BiscuitListen.from(biscuitPrefs().getString("biscuit_listen", null))
+
+    /** True while the Biscuit is the chosen scan source. */
+    val isBiscuitMode: Boolean get() = biscuitEnabled() && biscuitAddress() != null
+
+    private fun startBiscuit() {
+        val address = biscuitAddress() ?: return
+        val radio = biscuitRadio ?: BiscuitRadio(context).also { biscuitRadio = it }
+        radio.onState = { state ->
+            biscuitState = state
+            notifyBiscuitState(state)
+        }
+        radio.start(address, biscuitListen()) { record -> processBiscuitRecord(record) }
+    }
+
+    private fun stopBiscuit() {
+        biscuitRadio?.stop()
+        biscuitState = BiscuitState()
+    }
+
+    /**
+     * Re-reads the scan source from settings and restarts scanning so a change
+     * to the Biscuit toggle, address, or listen choice takes effect at once.
+     */
+    fun applyScanSource() {
+        if (!scanning) return
+        val background = isBackgroundMode
+        stopScanning()
+        startScanning(background)
+    }
+
+    private fun processBiscuitRecord(record: BiscuitRecord) {
+        val now = record.at
+        val id = record.mac
+        val currentLoc = lastLocation
+
+        val existing = deviceMap[id]
+        if (existing != null) {
+            existing.lastSeen = now
+            if (record.hasSignal) existing.rssi = record.rssi
+            existing.seenCount++
+            if (record.name.isNotEmpty() && (existing.name.isEmpty() || existing.name == "BLE Device")) {
+                existing.name = record.name
+            }
+            if (existing.vendor == null) existing.vendor = getVendor(id)
+            if (existing.capturedLat == null && currentLoc != null && !archiveMap.containsKey(id)) {
+                existing.capturedLat = currentLoc.latitude
+                existing.capturedLon = currentLoc.longitude
+                reverseGeocodeWifi(existing)
+            }
+            return
+        }
+
+        val type = biscuitDeviceType(record)
+        val name = when {
+            record.name.isNotEmpty() -> record.name
+            record.flockMethod != null -> "Flock Camera"
+            record.wifi -> ""
+            else -> "BLE Device"
+        }
+        val newDev = ScanDevice(
+            id = id,
+            name = name,
+            type = type,
+            rssi = if (record.hasSignal) record.rssi else -127,
+            address = id,
+            ssid = if (record.wifi) record.name else "",
+            capabilities = record.security,
+            frequency = record.frequencyMhz,
+            channel = record.channel,
+            manufacturer = record.manufacturerDataHex,
+            lastSeen = now
+        )
+        newDev.vendor = getVendor(id)
+        if (currentLoc != null && !archiveMap.containsKey(id)) {
+            newDev.capturedLat = currentLoc.latitude
+            newDev.capturedLon = currentLoc.longitude
+            reverseGeocodeWifi(newDev)
+        }
+        if (record.wifi) fingerprintDevice(newDev)
+        deviceMap[id] = newDev
+    }
+
+    private fun biscuitDeviceType(record: BiscuitRecord): DeviceType {
+        val method = record.flockMethod
+        if (method != null && BiscuitFlock.strong(method)) return DeviceType.CAMERA
+        val fallback = if (record.wifi) DeviceType.WIFI else DeviceType.BLE
+        return detectDeviceType(record.name, record.mac, fallback)
     }
 
     private fun startLocationUpdates() {
@@ -1270,7 +1396,8 @@ class ScannerManager(private val context: Context) {
     private fun startWifiScanning() {
         val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
         context.registerReceiver(wifiReceiver, filter)
-        
+        wifiReceiverRegistered = true
+
         handler.post(object : Runnable {
             override fun run() {
                 if (!scanning) return

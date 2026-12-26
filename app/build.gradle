@@ -5,6 +5,21 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.0.21'
 }
 
+// Optional release signing. Put the four BLESP_* keys in local.properties
+// (which is not committed) pointing at your keystore; without them, release
+// builds stay unsigned and debug builds use the standard debug key.
+def blespProps = new Properties()
+def blespPropsFile = rootProject.file("local.properties")
+if (blespPropsFile.exists()) {
+    blespPropsFile.withInputStream { blespProps.load(it) }
+}
+def blespStore = blespProps.getProperty("BLESP_STORE_FILE")
+def blespStorePassword = blespProps.getProperty("BLESP_STORE_PASSWORD")
+def blespKeyAlias = blespProps.getProperty("BLESP_KEY_ALIAS")
+def blespKeyPassword = blespProps.getProperty("BLESP_KEY_PASSWORD")
+def hasReleaseSigning = blespStore != null && blespStorePassword != null &&
+        blespKeyAlias != null && blespKeyPassword != null && file(blespStore).isFile()
+
 android {
     namespace 'com.radar.blewifi'
     compileSdk 35
@@ -17,9 +32,23 @@ android {
         versionName "3.1.4"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(blespStore)
+                storePassword blespStorePassword
+                keyAlias blespKeyAlias
+                keyPassword blespKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     compileOptions {

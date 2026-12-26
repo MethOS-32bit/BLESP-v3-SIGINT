@@ -1,5 +1,27 @@
 <img src="https://github.com/pinchepasta/BLESP-v3-SIGINT/blob/main/blesplogo.png" alt="BLESP v3 Logo" width="25%" height="25%">
 
+> ## 🥠 Fork note: Biscuit wardriver support
+>
+> **This is an unofficial fork that can hear Wi-Fi and Bluetooth through a [Biscuit](https://biscuitshop.us) (Ultra, Pro, Crumb, or DIY) instead of the phone's own radios.** It is not made or reviewed by the original BLESP author or the Biscuit Shop — please don't send this fork's bugs to them.
+>
+> ### Use it with a Biscuit
+>
+> 1. Turn the Biscuit on and close any other app linked to it — a Biscuit talks to one phone at a time.
+> 2. Open the cog **Settings → BISCUIT WARDRIVER** and turn on **HEAR THROUGH BISCUIT**.
+> 3. Tap the pairing row, then **FIND A BISCUIT**. Every Biscuit has the same name, so pick by address and the strongest signal.
+> 4. Close Settings. The radar now fills from what the Biscuit hears.
+>
+> ### What to know
+>
+> - While it's on, the phone's own Wi-Fi/BLE scans stay off; the Biscuit stands in for them. If the link drops the app keeps retrying. Turn the switch off to go back to the phone's radios.
+> - **LISTEN FOR** narrows the Biscuit's combined `wardriveall` scan to 2.4 GHz Wi-Fi, 5 GHz Wi-Fi, or Bluetooth. Fewer bands can refresh faster; the rest goes unheard.
+> - Signal strength is what the Biscuit hears; the location on each hit is the phone's GPS, so keep the two together.
+> - Signature checks that need vendor elements, service UUIDs, or service data (Fast Pair, drone Remote ID, and similar) still need the phone's own radios.
+> - The Biscuit's own Flock check runs while it listens for everything; a strong match shows up as a camera on the radar.
+> - Any device speaking the [Biscuit Shop's documented protocol](https://codehedge.github.io/Biscuit-Wiki/3rd-party-integration/wardrive.html) should work (Pro, Crumb, DIY).
+>
+> The rest of this page is from the original project.
+
 BLESP is a pentesting multitool!  (<i>Breach Locator for Embedded Signals & Protocols, Version 3</i>)
 
 

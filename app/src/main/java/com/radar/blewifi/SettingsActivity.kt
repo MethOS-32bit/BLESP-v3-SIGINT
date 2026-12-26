@@ -36,6 +36,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import android.widget.Toast
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.ui.platform.LocalContext
+import com.radar.blewifi.biscuit.BiscuitFound
+import com.radar.blewifi.biscuit.BiscuitListen
+import com.radar.blewifi.biscuit.BiscuitRadio
+import com.radar.blewifi.biscuit.BiscuitState
 import java.io.File
 
 class SettingsActivity : ComponentActivity() {
@@ -193,6 +200,14 @@ fun SettingsScreen(
                 checked = immersiveMode,
                 onCheckedChange = onImmersiveChange
             )
+
+            Spacer(Modifier.height(32.dp))
+            Divider(color = Color(0xFF222222), thickness = 1.dp)
+            Spacer(Modifier.height(32.dp))
+
+            SectionLabel("BISCUIT WARDRIVER")
+
+            BiscuitSection()
 
             Spacer(Modifier.height(32.dp))
 
@@ -505,3 +520,244 @@ fun DataManagementSection(onDeleteConfirm: () -> Unit) {
     }
 }
 
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BiscuitSection() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    var enabled by remember { mutableStateOf(prefs.getBoolean("biscuit_enabled", false)) }
+    var address by remember { mutableStateOf(prefs.getString("biscuit_address", "") ?: "") }
+    var listen by remember { mutableStateOf(BiscuitListen.from(prefs.getString("biscuit_listen", null))) }
+
+    var showFind by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<BiscuitFound>>(emptyList()) }
+    var finding by remember { mutableStateOf(false) }
+
+    // A finder radio, only for the "FIND A BISCUIT" scan. Released on leave.
+    val finder = remember { BiscuitRadio(context.applicationContext) }
+    DisposableEffect(Unit) {
+        finder.onState = { state: BiscuitState ->
+            mainHandler.post {
+                found = state.found
+                finding = state.finding
+            }
+        }
+        onDispose {
+            finder.onState = null
+            finder.release()
+        }
+    }
+
+    fun applySource() {
+        (context.applicationContext as? RadarApplication)?.scanner?.applyScanSource()
+    }
+
+    SettingsToggle(
+        label = "HEAR THROUGH BISCUIT",
+        description = "REPLACE THE PHONE'S OWN WIFI/BT SCANS WITH A BISCUIT WARDRIVER OVER BLUETOOTH.",
+        checked = enabled,
+        onCheckedChange = { on ->
+            enabled = on
+            prefs.edit().putBoolean("biscuit_enabled", on).apply()
+            applySource()
+        }
+    )
+
+    if (enabled) {
+        Spacer(Modifier.height(16.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                .clickable {
+                    found = emptyList()
+                    finder.find()
+                    showFind = true
+                }
+                .padding(16.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = if (address.isBlank()) "NO BISCUIT PAIRED — TAP TO FIND" else "BISCUIT: $address",
+                color = if (address.isBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Text(
+            text = "LISTEN FOR",
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+            fontSize = 11.sp,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        BiscuitListenSelector(
+            current = listen,
+            onSelected = { sel ->
+                listen = sel
+                prefs.edit().putString("biscuit_listen", sel.name).apply()
+                applySource()
+            }
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "SIGNATURE CHECKS THAT NEED VENDOR ELEMENTS, SERVICE UUIDS OR SERVICE DATA STILL NEED THE PHONE'S RADIOS.",
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+
+    if (showFind) {
+        AlertDialog(
+            onDismissRequest = {
+                finder.stopFinding()
+                showFind = false
+            },
+            title = {
+                Text(
+                    text = "FIND A BISCUIT",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = if (finding) "SCANNING..." else "EVERY BISCUIT HAS THE SAME NAME — GO BY ADDRESS & SIGNAL.",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (found.isEmpty()) {
+                        Text(
+                            text = "NONE FOUND YET.",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                        )
+                    }
+                    found.sortedByDescending { it.rssi }.forEach { b ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    address = b.address
+                                    prefs.edit().putString("biscuit_address", b.address).apply()
+                                    finder.stopFinding()
+                                    showFind = false
+                                    applySource()
+                                }
+                                .padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = b.address,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${b.rssi} dBm",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    found = emptyList()
+                    finder.find()
+                }) {
+                    Text(
+                        text = "RESCAN",
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    finder.stopFinding()
+                    showFind = false
+                }) {
+                    Text(
+                        text = "CLOSE",
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BiscuitListenSelector(
+    current: BiscuitListen,
+    onSelected: (BiscuitListen) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+            .clickable { expanded = true }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = current.label(),
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 14.sp
+        )
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surface)
+                .fillMaxWidth(0.8f)
+        ) {
+            BiscuitListen.entries.forEach { opt ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            opt.label(),
+                            fontFamily = FontFamily.Monospace,
+                            color = if (opt == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    onClick = {
+                        onSelected(opt)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
